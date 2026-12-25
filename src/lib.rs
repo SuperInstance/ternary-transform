@@ -36,7 +36,7 @@ impl Ternary {
     }
 }
 
-use std::f64::consts::{PI, E};
+use std::f64::consts::{E, PI};
 
 // ==================== Ternary Wavelet Transform ====================
 
@@ -125,10 +125,7 @@ impl TernaryWavelet {
         for _level in 0..levels {
             let half = current_n / 2;
             let start = half;
-            let energy: f64 = coeffs[start..current_n]
-                .iter()
-                .map(|&c| c * c)
-                .sum();
+            let energy: f64 = coeffs[start..current_n].iter().map(|&c| c * c).sum();
             energies.push(energy);
             current_n = half;
         }
@@ -160,7 +157,11 @@ impl TernaryWavelet {
 }
 
 fn log2_floor(n: usize) -> usize {
-    if n == 0 { 0 } else { (n as f64).log2() as usize }
+    if n == 0 {
+        0
+    } else {
+        (n as f64).log2() as usize
+    }
 }
 
 fn smallest_reconstruct(n: usize, levels: usize) -> usize {
@@ -263,7 +264,11 @@ impl RandomFeatures {
             .collect();
 
         let biases: Vec<f64> = (0..n_features)
-            .map(|i| pseudo_random(seed.wrapping_add(n_features as u64 * dim as u64 + i as u64)) * 2.0 * PI)
+            .map(|i| {
+                pseudo_random(seed.wrapping_add(n_features as u64 * dim as u64 + i as u64))
+                    * 2.0
+                    * PI
+            })
             .collect();
 
         RandomFeatures {
@@ -297,7 +302,9 @@ impl RandomFeatures {
 
 fn pseudo_random(seed: u64) -> f64 {
     // Simple LCG-based pseudo-random in [-1, 1]
-    let s = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    let s = seed
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
     ((s >> 33) as i64 as f64) / (1i64 << 31) as f64
 }
 
@@ -315,7 +322,8 @@ impl TernaryKernel {
 
     /// RBF-like kernel for ternary vectors.
     pub fn rbf(&self, a: &[Ternary], b: &[Ternary]) -> f64 {
-        let dist_sq: f64 = a.iter()
+        let dist_sq: f64 = a
+            .iter()
             .zip(b.iter())
             .map(|(&x, &y)| {
                 let d = x.to_f64() - y.to_f64();
@@ -333,7 +341,8 @@ impl TernaryKernel {
 
     /// Ternary agreement kernel: +1 for same, -1 for opposite, 0 otherwise.
     pub fn agreement(&self, a: &[Ternary], b: &[Ternary]) -> f64 {
-        let score: f64 = a.iter()
+        let score: f64 = a
+            .iter()
             .zip(b.iter())
             .map(|(&x, &y)| {
                 let xv = x.to_f64();
@@ -346,7 +355,8 @@ impl TernaryKernel {
 
     /// Polynomial kernel for ternary vectors.
     pub fn polynomial(&self, a: &[Ternary], b: &[Ternary], degree: i32, offset: f64) -> f64 {
-        let dot: f64 = a.iter()
+        let dot: f64 = a
+            .iter()
             .zip(b.iter())
             .map(|(&x, &y)| x.to_f64() * y.to_f64())
             .sum();
@@ -405,7 +415,8 @@ impl TernaryRBFSimilarity {
 
     /// Weighted Hamming: opposite signs cost more than one being zero.
     pub fn weighted_distance(&self, a: &[Ternary], b: &[Ternary]) -> f64 {
-        a.iter().zip(b.iter())
+        a.iter()
+            .zip(b.iter())
             .map(|(&x, &y)| {
                 let xv = x.to_f64();
                 let yv = y.to_f64();
@@ -431,7 +442,8 @@ impl TernaryRBFSimilarity {
 
     /// Find k nearest neighbors.
     pub fn knn(&self, query: &[Ternary], data: &[Vec<Ternary>], k: usize) -> Vec<(usize, f64)> {
-        let mut scored: Vec<(usize, f64)> = data.iter()
+        let mut scored: Vec<(usize, f64)> = data
+            .iter()
             .enumerate()
             .map(|(i, d)| (i, self.similarity(query, d)))
             .collect();
@@ -630,10 +642,7 @@ mod tests {
     #[test]
     fn test_rbf_similarity_matrix() {
         let sim = TernaryRBFSimilarity::new(1.0);
-        let data = vec![
-            vec![Ternary::Pos],
-            vec![Ternary::Neg],
-        ];
+        let data = vec![vec![Ternary::Pos], vec![Ternary::Neg]];
         let m = sim.similarity_matrix(&data);
         assert!((m[0][0] - 1.0).abs() < 1e-10);
         assert!((m[0][1] - m[1][0]).abs() < 1e-10);
