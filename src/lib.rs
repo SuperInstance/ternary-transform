@@ -36,7 +36,7 @@ impl Ternary {
     }
 }
 
-use std::f64::consts::{PI, E};
+use std::f64::consts::PI;
 
 // ==================== Ternary Wavelet Transform ====================
 
@@ -52,63 +52,37 @@ impl TernaryWavelet {
 
     /// Forward ternary wavelet transform.
     pub fn forward(&self, data: &[f64]) -> Vec<f64> {
-        let n = data.len();
-        if n < 2 {
-            return data.to_vec();
-        }
         let mut result = data.to_vec();
-        let mut current_n = n;
-
-        for _ in 0..self.levels.min(log2_floor(n)) {
+        for current_n in self.level_sizes(data.len()) {
             let half = current_n / 2;
-            let mut approx = vec![0.0; half];
-            let mut detail = vec![0.0; half];
-
-            for i in 0..half {
-                // Ternary-aware: emphasize the sign structure
-                let a = result[2 * i];
-                let b = result[2 * i + 1];
-                approx[i] = (a + b) / 2.0;
-                detail[i] = (a - b) / 2.0;
+            let pairs: Vec<(f64, f64)> = (0..half)
+                .map(|i| (result[2 * i], result[2 * i + 1]))
+                .collect();
+            for (i, (a, b)) in pairs.into_iter().enumerate() {
+                result[i] = (a + b) / 2.0;
+                result[half + i] = (a - b) / 2.0;
             }
-
-            // Ternary rounding on approximation coefficients
-            for i in 0..half {
-                result[i] = approx[i];
-            }
-            for i in 0..half {
-                result[half + i] = detail[i];
-            }
-            current_n = half;
         }
 
         result
     }
 
+    /// Length of the signal being split at each level. With an odd length the
+    /// last value is left where it is.
+    fn level_sizes(&self, n: usize) -> Vec<usize> {
+        let levels = self.levels.min(log2_floor(n));
+        (0..levels).map(|level| n >> level).collect()
+    }
+
     /// Inverse ternary wavelet transform.
     pub fn inverse(&self, coeffs: &[f64]) -> Vec<f64> {
-        let n = coeffs.len();
-        if n < 2 {
-            return coeffs.to_vec();
-        }
-
-        let levels = self.levels.min(log2_floor(n));
         let mut result = coeffs.to_vec();
-
-        for _ in 0..levels {
-            let current_n = smallest_reconstruct(n, levels);
+        for current_n in self.level_sizes(coeffs.len()).into_iter().rev() {
             let half = current_n / 2;
-            let mut reconstructed = vec![0.0; current_n];
-
-            for i in 0..half {
-                let a = result[i];
-                let d = result[half + i];
-                reconstructed[2 * i] = a + d;
-                reconstructed[2 * i + 1] = a - d;
-            }
-
-            for i in 0..current_n {
-                result[i] = reconstructed[i];
+            let pairs: Vec<(f64, f64)> = (0..half).map(|i| (result[i], result[half + i])).collect();
+            for (i, (a, d)) in pairs.into_iter().enumerate() {
+                result[2 * i] = a + d;
+                result[2 * i + 1] = a - d;
             }
         }
 
@@ -117,55 +91,35 @@ impl TernaryWavelet {
 
     /// Get wavelet energy at each level.
     pub fn energy_per_level(&self, coeffs: &[f64]) -> Vec<f64> {
-        let n = coeffs.len();
-        let levels = self.levels.min(log2_floor(n));
-        let mut energies = Vec::new();
-        let mut current_n = n;
-
-        for _level in 0..levels {
-            let half = current_n / 2;
-            let start = half;
-            let energy: f64 = coeffs[start..current_n]
-                .iter()
-                .map(|&c| c * c)
-                .sum();
-            energies.push(energy);
-            current_n = half;
-        }
-
-        energies
+        self.level_sizes(coeffs.len())
+            .into_iter()
+            .map(|current_n| {
+                let half = current_n / 2;
+                coeffs[half..2 * half].iter().map(|&c| c * c).sum()
+            })
+            .collect()
     }
 
     /// Denoise by thresholding detail coefficients.
     pub fn denoise(&self, data: &[f64], threshold: f64) -> Vec<f64> {
-        let coeffs = self.forward(data);
-        let n = coeffs.len();
-        let levels = self.levels.min(log2_floor(n));
-
-        let mut denoised = coeffs.clone();
-        let mut current_n = n;
-
-        for _ in 0..levels {
+        if threshold.is_nan() {
+            return vec![f64::NAN; data.len()];
+        }
+        let mut denoised = self.forward(data);
+        for current_n in self.level_sizes(data.len()) {
             let half = current_n / 2;
-            for i in half..current_n {
-                if denoised[i].abs() < threshold {
-                    denoised[i] = 0.0;
+            for v in &mut denoised[half..2 * half] {
+                if v.abs() < threshold {
+                    *v = 0.0;
                 }
             }
-            current_n = half;
         }
-
         self.inverse(&denoised)
     }
 }
 
 fn log2_floor(n: usize) -> usize {
-    if n == 0 { 0 } else { (n as f64).log2() as usize }
-}
-
-fn smallest_reconstruct(n: usize, levels: usize) -> usize {
-    // For reconstruction, start from the smallest level
-    n / (1 << (levels - 1).max(0))
+    n.checked_ilog2().unwrap_or(0) as usize
 }
 
 // ==================== Ternary Fourier Features ====================
@@ -187,7 +141,8 @@ impl TernaryFourier {
 
     /// Compute Fourier features for a ternary sequence.
     pub fn transform(&self, data: &[Ternary]) -> Vec<f64> {
-        let n = data.len() as f64;
+        // An empty signal has all features zero.
+        let n = data.len().max(1) as f64;
         let mut features = Vec::with_capacity(self.n_features * 2);
 
         for &freq in &self.frequencies {
@@ -219,18 +174,37 @@ impl TernaryFourier {
             .collect()
     }
 
-    /// Reconstruct from Fourier features (approximate).
+    /// Inverse of [`transform`](Self::transform) for a signal of `length`.
+    ///
+    /// Exact when the harmonics include all of 1 to `length / 2` and the mean
+    /// (harmonic `length`). Without the mean, the result is centred on zero.
+    /// Harmonics that alias an earlier one are counted once.
     pub fn reconstruct(&self, features: &[f64], length: usize) -> Vec<f64> {
         let mut result = vec![0.0; length];
+        if length == 0 {
+            return result;
+        }
         let n = length as f64;
+        let mut seen = std::collections::HashSet::new();
 
         for (i, chunk) in features.chunks(2).enumerate() {
             let cos_v = chunk[0];
-            let sin_v = if chunk.len() > 1 { chunk[1] } else { 0.0 };
-            let freq = (i + 1) as f64;
-            for t in 0..length {
+            let sin_v = chunk.get(1).copied().unwrap_or(0.0);
+            let freq = self.frequencies.get(i).copied().unwrap_or((i + 1) as f64);
+            let mut weight = 2.0;
+            if freq.fract() == 0.0 {
+                let r = freq.rem_euclid(n);
+                let bin = r.min(n - r);
+                if !seen.insert(bin as u64) {
+                    continue;
+                }
+                if bin == 0.0 || 2.0 * bin == n {
+                    weight = 1.0;
+                }
+            }
+            for (t, out) in result.iter_mut().enumerate() {
                 let phase = 2.0 * PI * freq * t as f64 / n;
-                result[t] += cos_v * phase.cos() + sin_v * phase.sin();
+                *out += weight * (cos_v * phase.cos() + sin_v * phase.sin());
             }
         }
 
@@ -249,21 +223,16 @@ pub struct RandomFeatures {
 }
 
 impl RandomFeatures {
+    /// Standard normal weights, so that [`kernel_approx`](Self::kernel_approx)
+    /// approximates the RBF kernel with `sigma = 1`.
     pub fn new(n_features: usize, dim: usize, seed: u64) -> Self {
+        let mut state = seed;
         let weights: Vec<Vec<f64>> = (0..n_features)
-            .map(|i| {
-                (0..dim)
-                    .map(|j| {
-                        // Simple deterministic random from seed
-                        let s = seed.wrapping_add((i * dim + j) as u64);
-                        pseudo_random(s)
-                    })
-                    .collect()
-            })
+            .map(|_| (0..dim).map(|_| gaussian(&mut state)).collect())
             .collect();
 
         let biases: Vec<f64> = (0..n_features)
-            .map(|i| pseudo_random(seed.wrapping_add(n_features as u64 * dim as u64 + i as u64)) * 2.0 * PI)
+            .map(|_| uniform(&mut state) * 2.0 * PI)
             .collect();
 
         RandomFeatures {
@@ -286,19 +255,30 @@ impl RandomFeatures {
             .collect()
     }
 
-    /// Approximate kernel value between two inputs.
+    /// Approximate `exp(-|a-b|^2 / 2)`. Inputs should have `dim` values;
+    /// extra ones are ignored. NaN if there are no features.
     pub fn kernel_approx(&self, a: &[f64], b: &[f64]) -> f64 {
         let fa = self.transform(a);
         let fb = self.transform(b);
         let dot: f64 = fa.iter().zip(fb.iter()).map(|(&x, &y)| x * y).sum();
-        dot / self.n_features as f64
+        // E[cos(w.a+b) cos(w.b+b)] is half the kernel.
+        2.0 * dot / self.n_features as f64
     }
 }
 
-fn pseudo_random(seed: u64) -> f64 {
-    // Simple LCG-based pseudo-random in [-1, 1]
-    let s = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-    ((s >> 33) as i64 as f64) / (1i64 << 31) as f64
+/// Uniform in [0, 1) (SplitMix64).
+fn uniform(state: &mut u64) -> f64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// Standard normal (Box-Muller).
+fn gaussian(state: &mut u64) -> f64 {
+    let radius = (-2.0 * (1.0 - uniform(state)).ln()).sqrt();
+    radius * (2.0 * PI * uniform(state)).cos()
 }
 
 // ==================== Ternary Kernels ====================
@@ -313,27 +293,34 @@ impl TernaryKernel {
         TernaryKernel { sigma }
     }
 
-    /// RBF-like kernel for ternary vectors.
+    /// RBF-like kernel for ternary vectors. Each value present in only one
+    /// vector adds 1 to the squared distance.
     pub fn rbf(&self, a: &[Ternary], b: &[Ternary]) -> f64 {
-        let dist_sq: f64 = a.iter()
+        let dist_sq: f64 = a
+            .iter()
             .zip(b.iter())
             .map(|(&x, &y)| {
                 let d = x.to_f64() - y.to_f64();
                 d * d
             })
-            .sum();
+            .sum::<f64>()
+            + a.len().abs_diff(b.len()) as f64;
+        if dist_sq == 0.0 && !self.sigma.is_nan() {
+            return 1.0;
+        }
         (-dist_sq / (2.0 * self.sigma * self.sigma)).exp()
     }
 
     /// Ternary matching kernel: counts matching positions.
     pub fn matching(&self, a: &[Ternary], b: &[Ternary]) -> f64 {
         let matches = a.iter().zip(b.iter()).filter(|(&x, &y)| x == y).count();
-        matches as f64 / a.len().max(1) as f64
+        matches as f64 / a.len().max(b.len()).max(1) as f64
     }
 
     /// Ternary agreement kernel: +1 for same, -1 for opposite, 0 otherwise.
     pub fn agreement(&self, a: &[Ternary], b: &[Ternary]) -> f64 {
-        let score: f64 = a.iter()
+        let score: f64 = a
+            .iter()
             .zip(b.iter())
             .map(|(&x, &y)| {
                 let xv = x.to_f64();
@@ -341,12 +328,13 @@ impl TernaryKernel {
                 xv * yv
             })
             .sum();
-        score / a.len().max(1) as f64
+        score / a.len().max(b.len()).max(1) as f64
     }
 
     /// Polynomial kernel for ternary vectors.
     pub fn polynomial(&self, a: &[Ternary], b: &[Ternary], degree: i32, offset: f64) -> f64 {
-        let dot: f64 = a.iter()
+        let dot: f64 = a
+            .iter()
             .zip(b.iter())
             .map(|(&x, &y)| x.to_f64() * y.to_f64())
             .sum();
@@ -395,23 +383,28 @@ impl TernaryRBFSimilarity {
     /// Compute similarity between two ternary sequences.
     pub fn similarity(&self, a: &[Ternary], b: &[Ternary]) -> f64 {
         let dist = self.hamming_distance(a, b) as f64;
+        if dist == 0.0 && !self.gamma.is_nan() {
+            return 1.0;
+        }
         (-self.gamma * dist).exp()
     }
 
     /// Hamming distance between ternary sequences.
     pub fn hamming_distance(&self, a: &[Ternary], b: &[Ternary]) -> usize {
-        a.iter().zip(b.iter()).filter(|(&x, &y)| x != y).count()
+        a.iter().zip(b.iter()).filter(|(&x, &y)| x != y).count() + a.len().abs_diff(b.len())
     }
 
     /// Weighted Hamming: opposite signs cost more than one being zero.
     pub fn weighted_distance(&self, a: &[Ternary], b: &[Ternary]) -> f64 {
-        a.iter().zip(b.iter())
+        a.iter()
+            .zip(b.iter())
             .map(|(&x, &y)| {
                 let xv = x.to_f64();
                 let yv = y.to_f64();
                 (xv - yv).abs()
             })
-            .sum()
+            .sum::<f64>()
+            + a.len().abs_diff(b.len()) as f64
     }
 
     /// Similarity matrix for a set of sequences.
@@ -419,7 +412,7 @@ impl TernaryRBFSimilarity {
         let n = data.len();
         let mut matrix = vec![vec![0.0; n]; n];
         for i in 0..n {
-            matrix[i][i] = 1.0;
+            matrix[i][i] = self.similarity(&data[i], &data[i]);
             for j in (i + 1)..n {
                 let s = self.similarity(&data[i], &data[j]);
                 matrix[i][j] = s;
@@ -429,17 +422,26 @@ impl TernaryRBFSimilarity {
         matrix
     }
 
-    /// Find k nearest neighbors.
+    /// Find k nearest neighbors. Empty if `gamma` is NaN.
     pub fn knn(&self, query: &[Ternary], data: &[Vec<Ternary>], k: usize) -> Vec<(usize, f64)> {
-        let mut scored: Vec<(usize, f64)> = data.iter()
+        if self.gamma.is_nan() {
+            return Vec::new();
+        }
+        let mut scored: Vec<(usize, f64)> = data
+            .iter()
             .enumerate()
             .map(|(i, d)| (i, self.similarity(query, d)))
             .collect();
-        scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+        scored.sort_by(|a, b| b.1.total_cmp(&a.1));
         scored.truncate(k);
         scored
     }
 }
+
+/// Compiles and runs the README examples.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;
 
 #[cfg(test)]
 mod tests {
@@ -539,7 +541,7 @@ mod tests {
         assert_eq!(features.len(), 10);
         // Each feature should be in [-1, 1] since it's cos()
         for &v in &features {
-            assert!(v >= -1.0 && v <= 1.0);
+            assert!((-1.0..=1.0).contains(&v));
         }
     }
 
@@ -630,10 +632,7 @@ mod tests {
     #[test]
     fn test_rbf_similarity_matrix() {
         let sim = TernaryRBFSimilarity::new(1.0);
-        let data = vec![
-            vec![Ternary::Pos],
-            vec![Ternary::Neg],
-        ];
+        let data = vec![vec![Ternary::Pos], vec![Ternary::Neg]];
         let m = sim.similarity_matrix(&data);
         assert!((m[0][0] - 1.0).abs() < 1e-10);
         assert!((m[0][1] - m[1][0]).abs() < 1e-10);

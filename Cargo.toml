@@ -1,7 +1,7 @@
 [package]
 repository = "https://github.com/SuperInstance/ternary-transform"
 name = "ternary-transform"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 description = "Transform theory for ternary data on {-1, 0, +1}"
