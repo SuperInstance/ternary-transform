@@ -33,9 +33,11 @@ For a ternary signal like $[+1, -1, +1, -1, \ldots]$:
 
 **Inverse**: $x_{2i} = a_i + d_i$, $\quad x_{2i+1} = a_i - d_i$.
 
+With an odd length, the last value of that level is carried over unchanged.
+
 **Energy per level**: $E_\ell = \sum_i d_i^2$ at level $\ell$.
 
-**Denoising**: Zero out detail coefficients below a threshold $\tau$, then invert.
+**Denoising**: Zero out detail coefficients below a threshold $\tau$, then invert. A NaN threshold gives NaN output.
 
 **Complexity**: $O(n)$ per level, $O(n \log n)$ for $L = \log_2 n$ levels.
 
@@ -49,21 +51,27 @@ $$c_k = \frac{1}{n}\sum_{t=0}^{n-1} s_t \cos\left(\frac{2\pi k t}{n}\right), \qu
 
 **Power spectrum**: $P_k = c_k^2 + q_k^2$
 
+**Reconstruction** (`reconstruct`):
+
+$$s_t = c_0 + 2\sum_{0<k<n/2}\left(c_k \cos\tfrac{2\pi k t}{n} + q_k \sin\tfrac{2\pi k t}{n}\right) + c_{n/2}\cos(\pi t)$$
+
+The last term is there only when $n$ is even. The mean $c_0$ is computed only as harmonic $k = n$, so ask for at least $n$ features to get it back.
+
 **Complexity**: $O(n \cdot K)$ for $K$ frequencies. This is essentially a truncated DFT — equivalent to the Goertzel algorithm for specific bins.
 
 ### Random Feature Approximation
 
 Approximates shift-invariant kernels using the **Rahimi-Recht** method:
 
-1. Sample $\mathbf{w}_i \in \mathbb{R}^d$ from a distribution matching the kernel's Fourier transform
+1. Sample $\mathbf{w}_i \in \mathbb{R}^d$ from a standard normal distribution (the Fourier transform of the RBF kernel with $\sigma = 1$)
 2. Sample bias $b_i \sim U[0, 2\pi]$
 3. Feature map: $z_i(\mathbf{x}) = \cos(\mathbf{w}_i \cdot \mathbf{x} + b_i)$
 
-**Kernel approximation**: $\hat{K}(\mathbf{a}, \mathbf{b}) = \frac{1}{D}\sum_{i=1}^{D} z_i(\mathbf{a}) \cdot z_i(\mathbf{b})$
+**Kernel approximation**: $\hat{K}(\mathbf{a}, \mathbf{b}) = \frac{2}{D}\sum_{i=1}^{D} z_i(\mathbf{a}) \cdot z_i(\mathbf{b})$
 
 By Bochner's theorem, $\hat{K} \to K$ as $D \to \infty$, with convergence rate $O(1/\sqrt{D})$.
 
-The crate uses a deterministic LCG-based pseudo-random generator (Knuth constants: $a = 6364136223846793005$, $c = 1442695040888963407$) for reproducibility.
+The crate uses a deterministic SplitMix64 generator with Box-Muller, so a seed always gives the same features. Only $\sigma = 1$ is available.
 
 ### Ternary Kernels
 
@@ -74,7 +82,9 @@ The crate uses a deterministic LCG-based pseudo-random generator (Knuth constant
 | **Agreement** | $K(\mathbf{a}, \mathbf{b}) = \frac{1}{n}\sum_i a_i \cdot b_i$ | Inner product, range $[-1, 1]$ |
 | **Polynomial** | $K(\mathbf{a}, \mathbf{b}) = (\mathbf{a} \cdot \mathbf{b} + c)^d$ | Generalizes agreement |
 
-**Kernel matrix**: $K_{ij} = K(\mathbf{x}_i, \mathbf{x}_j)$ — symmetric, PSD. Complexity: $O(n^2 \cdot d)$.
+**Kernel matrix**: $K_{ij} = K(\mathbf{x}_i, \mathbf{x}_j)$ — symmetric. PSD for RBF, matching and agreement on equal-length vectors, and for polynomial with degree and offset not negative. Complexity: $O(n^2 \cdot d)$.
+
+If two vectors differ in length, each extra value counts as a mismatch.
 
 ### RBF Similarity and k-NN
 
@@ -84,7 +94,7 @@ The crate uses a deterministic LCG-based pseudo-random generator (Knuth constant
 
 **Similarity**: $S(\mathbf{a}, \mathbf{b}) = \exp(-\gamma \cdot d_H(\mathbf{a}, \mathbf{b}))$
 
-**k-NN**: $O(n \cdot d)$ to score all candidates, $O(n \log k)$ for top-$k$ selection via partial sort.
+**k-NN**: $O(n \cdot d)$ to score all candidates, then a full $O(n \log n)$ sort.
 
 ## Quick Start
 
